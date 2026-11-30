@@ -336,6 +336,7 @@ export function lint(code, { fix = false } = {}) {
   function lintFlowchart(ls, header, addIssue) {
     let open = 0;
     const renames = new Map();
+    const endIssues = [];
     ls.forEach((l, k) => {
       if (k <= header) return;
       const t = l.trim();
@@ -420,6 +421,7 @@ export function lint(code, { fix = false } = {}) {
         if (/^(style|class|click|call|href)$/.test(id) && w.index === masked.search(/\S/)) continue;
         if (id === 'end' && !(prev && /[-=]/.test(prev) && /^[ox]/.test(id))) {
           addIssue('end-as-id', 'error', k + 1, 'A node is named "end": mermaid reads it as a subgraph closer. Renamed to "End".', true);
+          endIssues.push(issues[issues.length - 1]);
           renames.set('end', 'End');
         } else if (/[^\x00-\x7F]/.test(id)) {
           addIssue('non-ascii-id', 'warn', k + 1, `The ID "${id}" has non-ASCII characters: use ASCII IDs and keep accents in the label.`, true);
@@ -433,16 +435,32 @@ export function lint(code, { fix = false } = {}) {
     if (open !== 0) addIssue('balance', 'error', 1, `subgraph and end are unbalanced (${open > 0 ? `${open} end missing` : `${-open} extra end`}).`);
 
     if (renames.size) {
-      const taken = new Set();
+      const skip = (l, k) => k <= header || /^\s*end\s*;?\s*$/.test(l) || /^\s*(classDef|linkStyle)\b/.test(l);
+      // Settle every target once, so a rename never lands on an ID the
+      // diagram already uses or another rename already took (that would
+      // merge two distinct nodes). `end` stays reserved: it is the keyword.
+      const taken = new Set(['end']);
       ls.forEach((l, k) => {
-        if (k <= header || /^\s*end\s*;?\s*$/.test(l) || /^\s*(classDef|linkStyle)\b/.test(l)) return;
+        if (skip(l, k)) return;
+        for (const w of mask(l, scanFlowLabels(l)).matchAll(/[\p{L}\p{N}_]+/gu)) taken.add(w[0]);
+      });
+      for (const [from, proposed] of renames) {
+        let to = proposed;
+        while (taken.has(to)) to += '_';
+        taken.add(to);
+        renames.set(from, to);
+      }
+      for (const issue of endIssues) {
+        issue.msg = `A node is named "end": mermaid reads it as a subgraph closer. Renamed to "${renames.get('end')}".`;
+      }
+      ls.forEach((l, k) => {
+        if (skip(l, k)) return;
         const masked = mask(l, scanFlowLabels(l));
         let out = '';
         let last = 0;
         for (const w of masked.matchAll(/[\p{L}\p{N}_]+/gu)) {
           if (!renames.has(w[0])) continue;
-          let to = renames.get(w[0]);
-          while (taken.has(to) && !renames.has(w[0])) to += '_';
+          const to = renames.get(w[0]);
           out += l.slice(last, w.index) + to;
           last = w.index + w[0].length;
         }
