@@ -1,0 +1,10 @@
+{
+  "kind": "merge-decision",
+  "pull_request": 29,
+  "decided": "policy",
+  "rule": "policy/autonomy.yml#lanes.org-sync.merge",
+  "head": "e91b6bd62f18ea2d74e56a38bcb0e9de93ed2ca1",
+  "policy": "DiluxOne/.github@fcae25657cb2f3ecfefdac76e59c60af3e79d7df",
+  "at": "2026-12-16T05:35:23Z",
+  "run": "https://github.com/DiluxOne/diluxone-mermaid/actions/runs/49727307430"
+}
