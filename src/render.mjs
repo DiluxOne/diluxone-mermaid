@@ -33,19 +33,24 @@ async function launch() {
   }
 }
 
+// One page per mermaid version, with that version loaded and initialised.
+async function openPage(browser, info) {
+  const page = await browser.newPage();
+  await page.setViewport({ width: 1600, height: 1200, deviceScaleFactor: 2 });
+  await page.setContent('<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff"><div id="host" style="display:inline-block;padding:16px"></div></body>');
+  await page.addScriptTag({ path: info.script });
+  await page.evaluate(() => {
+    window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
+  });
+  return page;
+}
+
 export async function createRenderer(majors = DEFAULT_VERSIONS) {
   const browser = await launch();
   const pages = new Map();
   for (const major of majors) {
     const info = versionInfo(major);
-    const page = await browser.newPage();
-    await page.setViewport({ width: 1600, height: 1200, deviceScaleFactor: 2 });
-    await page.setContent('<!doctype html><meta charset="utf-8"><body style="margin:0;background:#fff"><div id="host" style="display:inline-block;padding:16px"></div></body>');
-    await page.addScriptTag({ path: info.script });
-    await page.evaluate(() => {
-      window.mermaid.initialize({ startOnLoad: false, securityLevel: 'strict', theme: 'default' });
-    });
-    pages.set(major, { page, info });
+    pages.set(major, { page: await openPage(browser, info), info });
   }
 
   let counter = 0;
@@ -54,11 +59,22 @@ export async function createRenderer(majors = DEFAULT_VERSIONS) {
     const results = {};
     for (const [major, { page, info }] of pages) {
       const id = `mc${counter++}`;
+      let timer;
       const r = await Promise.race([
         page.evaluate(inPage, code, id, LIMITS),
-        new Promise((res) => setTimeout(() => res({ stage: 'timeout', error: 'Rendering took more than 20 s.' }), 20000)),
-      ]);
+        new Promise((res) => {
+          timer = setTimeout(() => res({ stage: 'timeout', error: 'Rendering took more than 20 s.' }), 20000);
+        }),
+      ]).finally(() => clearTimeout(timer));
       r.version = info.version;
+      if (r.stage === 'timeout') {
+        // The page's main thread is still busy with that layout: every later
+        // diagram would wait behind it. Drop it and judge the next one on a fresh page.
+        page.close().catch(() => {});
+        pages.set(major, { page: await openPage(browser, info), info });
+        results[major] = r;
+        continue;
+      }
       if (png && r.ok && major === [...pages.keys()].at(-1)) {
         const el = await page.$('#host');
         await el.screenshot({ path: png });
